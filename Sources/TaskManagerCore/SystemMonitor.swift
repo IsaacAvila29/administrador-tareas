@@ -39,6 +39,7 @@ struct Snapshot: Sendable {
     var disks: [DiskSample] = []
     var networks: [NetworkSample] = []
     var gpu: Double?
+    var gpuStats: GPUStats?
     var processes: [ProcessSample] = []
     var processCount = 0
     var threadCount = 0
@@ -68,7 +69,8 @@ actor SamplerEngine {
         s.memory = memory.sample()
         s.disks = disk.sample(interval: interval)
         s.networks = network.sample(interval: interval)
-        s.gpu = gpu.sample()
+        s.gpuStats = gpu.stats()
+        s.gpu = s.gpuStats?.utilization
         s.processes = processes.sample(interval: interval)
         s.processCount = processes.processCount
         s.threadCount = processes.totalThreads
@@ -101,6 +103,7 @@ public final class SystemMonitor {
     public private(set) var networks: [NetworkSample] = []
     public private(set) var networkHistories: [String: DualHistory] = [:]       // recibir / enviar
     public private(set) var gpuUsage: Double?
+    public private(set) var gpuStats: GPUStats?
     public private(set) var gpuHistory = RingHistory()
     public private(set) var gpuAvailable = false
     public private(set) var processes: [ProcessSample] = []
@@ -212,6 +215,7 @@ public final class SystemMonitor {
         }
 
         gpuUsage = s.gpu
+        gpuStats = s.gpuStats
         if let g = s.gpu { gpuAvailable = true; gpuHistory.append(g) } else if gpuAvailable { gpuHistory.append(0) }
 
         processes = s.processes

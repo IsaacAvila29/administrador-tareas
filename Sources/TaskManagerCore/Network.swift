@@ -95,8 +95,8 @@ public final class NetworkSampler: @unchecked Sendable {
             let local = SCNetworkInterfaceGetLocalizedDisplayName(iface) as String? ?? bsd
             let kind: String
             switch type {
-            case kSCNetworkInterfaceTypeIEEE80211 as String: kind = "Wi-Fi"
-            case kSCNetworkInterfaceTypeEthernet as String: kind = "Ethernet"
+            case String(kSCNetworkInterfaceTypeIEEE80211): kind = "Wi-Fi"
+            case String(kSCNetworkInterfaceTypeEthernet): kind = "Ethernet"
             default: kind = local
             }
             names[bsd] = (display: kind == "Wi-Fi" || kind == "Ethernet" ? kind : local, adapter: local, kind: kind)

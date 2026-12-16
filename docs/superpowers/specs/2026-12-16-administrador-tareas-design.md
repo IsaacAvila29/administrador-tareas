@@ -141,3 +141,11 @@ interno (disk0), varias interfaces de red (Ethernet en3/en5, Wi-Fi, Thunderbolt 
 - Detalles exactos de píxeles, espaciado y fuentes, basados en la captura de referencia.
 - Elegir Swift Charts vs `Canvas` para las gráficas según rendimiento.
 - Diseño del ícono de la app.
+
+## Añadidos pedidos durante la implementación (2026-12-16)
+
+- Disco: porcentaje de almacenamiento ocupado (espacio usado / total de los volúmenes del disco físico, sin contar
+  dos veces los volúmenes APFS del mismo contenedor) en el panel izquierdo ("SSD · 96% lleno") y en el detalle
+  (barra de almacenamiento, "Almacenamiento usado", "Espacio usado", "Disponible").
+- GPU: además del uso, memoria en uso, memoria asignada, uso de renderizado y de tiler (IOAccelerator
+  `PerformanceStatistics`).

@@ -21,6 +21,49 @@ public struct DiskSample: Sendable, Identifiable, Equatable {
     public var readBps: Double = 0
     public var writeBps: Double = 0
     public var activePercent: Double = 0
+    public var volumeName: String? = nil
+    public var storageTotal: UInt64? = nil
+    public var storageUsed: UInt64? = nil
+
+    public var storageUsedPercent: Double? { storagePercent(used: storageUsed, total: storageTotal) }
+}
+
+/// Porcentaje de almacenamiento ocupado; nil si no hay datos o el total es 0.
+public func storagePercent(used: UInt64?, total: UInt64?) -> Double? {
+    guard let used, let total, total > 0 else { return nil }
+    return min(100, Double(used) / Double(total) * 100)
+}
+
+/// Espacio de un contenedor (o partición) montado en un disco físico.
+public struct VolumeSpace: Sendable, Equatable {
+    public var physicalDisk: String   // "disk0"
+    public var container: String      // disco entero lógico, p. ej. "disk3" (APFS) o el propio "disk4"
+    public var name: String
+    public var total: UInt64
+    public var available: UInt64
+    public init(physicalDisk: String, container: String, name: String, total: UInt64, available: UInt64) {
+        self.physicalDisk = physicalDisk; self.container = container; self.name = name
+        self.total = total; self.available = available
+    }
+}
+
+/// Agrupa por disco físico sin contar dos veces los volúmenes APFS que comparten contenedor.
+public func storageByDisk(_ volumes: [VolumeSpace]) -> [String: (name: String, total: UInt64, used: UInt64)] {
+    var containers: [String: [String: VolumeSpace]] = [:]
+    var names: [String: String] = [:]
+    for v in volumes {
+        if names[v.physicalDisk] == nil { names[v.physicalDisk] = v.name }
+        if containers[v.physicalDisk, default: [:]][v.container] == nil {
+            containers[v.physicalDisk, default: [:]][v.container] = v
+        }
+    }
+    var result: [String: (name: String, total: UInt64, used: UInt64)] = [:]
+    for (disk, byContainer) in containers {
+        let total = byContainer.values.reduce(UInt64(0)) { $0 + $1.total }
+        let avail = byContainer.values.reduce(UInt64(0)) { $0 + min($1.available, $1.total) }
+        result[disk] = (names[disk] ?? disk, total, total - avail)
+    }
+    return result
 }
 
 /// Sin muestra previa, intervalo inválido o contadores que retroceden → ceros.
@@ -36,6 +79,8 @@ public func diskRates(previous: DiskCounters?, current: DiskCounters, interval: 
 
 public final class DiskSampler: @unchecked Sendable {
     private var previous: [String: DiskCounters] = [:]
+    private var storage: [String: (name: String, total: UInt64, used: UInt64)] = [:]
+    private var storageReadAt = Date.distantPast
 
     public init() {}
 
@@ -46,7 +91,10 @@ public final class DiskSampler: @unchecked Sendable {
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"),
                                            &iterator) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(iterator) }
-        let bootName = Self.bootVolumeName()
+        if Date().timeIntervalSince(storageReadAt) > 10 {
+            storage = storageByDisk(Self.mountedVolumes())
+            storageReadAt = Date()
+        }
 
         while case let driver = IOIteratorNext(iterator), driver != 0 {
             defer { IOObjectRelease(driver) }
@@ -58,7 +106,7 @@ public final class DiskSampler: @unchecked Sendable {
             let size = (property(media, "Size") as? NSNumber)?.uint64Value ?? 0
             var model: String?
             var isSSD = false
-            var internal = false
+            var isInt = false
             var parent: io_registry_entry_t = 0
             if IORegistryEntryGetParentEntry(driver, kIOServicePlane, &parent) == KERN_SUCCESS {
                 defer { IOObjectRelease(parent) }
@@ -67,7 +115,7 @@ public final class DiskSampler: @unchecked Sendable {
                     isSSD = (ch["Medium Type"] as? String) == "Solid State"
                 }
                 if let proto = property(parent, "Protocol Characteristics") as? [String: Any] {
-                    internal = (proto["Physical Interconnect Location"] as? String) == "Internal"
+                    isInt = (proto["Physical Interconnect Location"] as? String) == "Internal"
                 }
             }
             func num(_ k: String) -> UInt64 { (stats[k] as? NSNumber)?.uint64Value ?? 0 }
@@ -75,17 +123,69 @@ public final class DiskSampler: @unchecked Sendable {
                                         readTimeNs: num("Total Time (Read)"), writeTimeNs: num("Total Time (Write)"))
             seen[bsd] = counters
             let r = diskRates(previous: previous[bsd], current: counters, interval: interval)
-            let label = internal && index == 0 && bootName != nil ? "Disco \(index) (\(bootName!))" : "Disco \(index)"
+            let st = storage[bsd]
+            let label = st.map { "Disco \(index) (\($0.name))" } ?? "Disco \(index)"
             result.append(DiskSample(id: bsd, index: index, name: label, model: model, capacity: size,
-                                     isSSD: isSSD, isInternal: internal,
-                                     readBps: r.readBps, writeBps: r.writeBps, activePercent: r.activePercent))
+                                     isSSD: isSSD, isInternal: isInt,
+                                     readBps: r.readBps, writeBps: r.writeBps, activePercent: r.activePercent,
+                                     volumeName: st?.name, storageTotal: st?.total, storageUsed: st?.used))
         }
         previous = seen
         return result.sorted { $0.index < $1.index }
     }
 
-    static func bootVolumeName() -> String? {
-        try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName
+    /// Volúmenes visibles montados, con su disco físico y contenedor (vía IORegistry).
+    static func mountedVolumes() -> [VolumeSpace] {
+        let keys: [URLResourceKey] = [.volumeNameKey, .volumeTotalCapacityKey,
+                                      .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+                                      .volumeIsLocalKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys,
+                                                         options: [.skipHiddenVolumes]) ?? []
+        var result: [VolumeSpace] = []
+        for url in urls {
+            guard let v = try? url.resourceValues(forKeys: Set(keys)), v.volumeIsLocal != false,
+                  let total = v.volumeTotalCapacity, total > 0 else { continue }
+            var fs = statfs()
+            guard statfs(url.path, &fs) == 0 else { continue }
+            let from = withUnsafeBytes(of: fs.f_mntfromname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            guard from.hasPrefix("/dev/"), let chain = physicalDisk(forBSD: String(from.dropFirst(5))) else { continue }
+            let avail = v.volumeAvailableCapacityForImportantUsage.map { UInt64(max(0, $0)) }
+                ?? UInt64(max(0, v.volumeAvailableCapacity ?? 0))
+            result.append(VolumeSpace(physicalDisk: chain.physical, container: chain.container,
+                                      name: v.volumeName ?? url.lastPathComponent,
+                                      total: UInt64(total), available: avail))
+        }
+        // El volumen de arranque primero, para que dé nombre al disco interno.
+        let boot = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName
+        return result.filter { $0.name == boot } + result.filter { $0.name != boot }
+    }
+
+    /// Sube por el árbol de IOKit desde un volumen hasta el disco físico (el IOMedia hijo de un IOBlockStorageDriver).
+    static func physicalDisk(forBSD bsd: String) -> (physical: String, container: String)? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, bsd))
+        guard service != 0 else { return nil }
+        var entry = service
+        var container: String?
+        var lastMedia: String?
+        for _ in 0..<40 {
+            if IOObjectConformsTo(entry, "IOMedia") != 0, let name = property(entry, "BSD Name") as? String,
+               (property(entry, "Whole") as? Bool) == true {
+                if container == nil { container = name }
+                lastMedia = name
+            }
+            if IOObjectConformsTo(entry, "IOBlockStorageDriver") != 0 {
+                IOObjectRelease(entry)
+                guard let lastMedia else { return nil }
+                return (lastMedia, container ?? lastMedia)
+            }
+            var parent: io_registry_entry_t = 0
+            let kr = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent)
+            IOObjectRelease(entry)
+            guard kr == KERN_SUCCESS else { return nil }
+            entry = parent
+        }
+        IOObjectRelease(entry)
+        return nil
     }
 }
 

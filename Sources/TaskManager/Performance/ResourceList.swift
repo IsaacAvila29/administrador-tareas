@@ -27,7 +27,7 @@ struct ResourceList: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title(id)).font(Theme.font(15)).lineLimit(1)
                     ForEach(subtitles(id), id: \.self) { line in
-                        Text(line).font(Theme.font(12)).lineLimit(1)
+                        Text(line).font(Theme.font(12)).lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }
                 .foregroundStyle(.black)
@@ -79,17 +79,19 @@ struct ResourceList: View {
             return ["\(gb(m.used))/\(gb(m.total)) GB (\(formatPercent(m.usedPercent)))"]
         case .disk(let d):
             guard let disk = monitor.disks.first(where: { $0.id == d }) else { return [] }
-            let volume = disk.name.replacingOccurrences(of: "Disco \(disk.index) ", with: "")
             var lines: [String] = []
-            if volume != disk.name { lines.append(volume) }
-            lines.append(disk.isSSD ? "SSD" : (disk.isInternal ? "Interno" : "Externo"))
+            if let v = disk.volumeName { lines.append("(\(v))") }
+            let kind = disk.isSSD ? "SSD" : (disk.isInternal ? "Interno" : "Externo")
+            lines.append(disk.storageUsedPercent.map { "\(kind) · \(formatPercent($0)) lleno" } ?? kind)
             lines.append(formatPercent(disk.activePercent))
             return lines
         case .network(let n):
             guard let net = monitor.networks.first(where: { $0.id == n }) else { return [] }
             return [net.id, "E: \(shortRate(net.sendBps)) R: \(formatBitRate(net.receiveBps))"]
         case .gpu:
-            return [monitor.gpuName, monitor.gpuUsage.map(formatPercent) ?? "—"]
+            var lines = [monitor.gpuName, monitor.gpuUsage.map(formatPercent) ?? "—"]
+            if let mem = monitor.gpuStats?.memoryInUse { lines[1] += " · \(formatBytes(mem))" }
+            return lines
         }
     }
 

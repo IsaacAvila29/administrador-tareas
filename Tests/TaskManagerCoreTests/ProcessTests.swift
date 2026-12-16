@@ -10,6 +10,11 @@ extension ProcessSample {
     }
 }
 
+private func failure(_ r: Result<Void, TerminateError>) -> TerminateError? {
+    if case .failure(let e) = r { return e }
+    return nil
+}
+
 @Test func processCPUWholeMachine() {
     #expect(processCPUPercent(previousCPUTimeNs: 0, currentCPUTimeNs: 2_000_000_000, interval: 1,
                               logicalCores: 8) == 25)
@@ -33,11 +38,11 @@ extension ProcessSample {
 }
 
 @Test func terminateUnknownPID() {
-    #expect(terminate(pid: 999_999, force: false) == .failure(.notFound))
+    #expect(failure(terminate(pid: 999_999, force: false)) == .notFound)
 }
 
 @Test func terminateRootProcessDenied() {
-    #expect(terminate(pid: 1, force: false) == .failure(.accessDenied))
+    #expect(failure(terminate(pid: 1, force: false)) == .accessDenied)
 }
 
 @Test func samplerSurvivesAndSeesSelf() {
