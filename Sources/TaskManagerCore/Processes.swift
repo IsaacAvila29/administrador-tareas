@@ -98,6 +98,23 @@ public func terminate(pid: pid_t, force: Bool) -> Result<Void, TerminateError> {
     }
 }
 
+/// Número real de descriptores abiertos. Con buffer nulo xnu solo da una pista de tamaño (≥ 20 de más),
+/// así que se pide la lista y se cuentan las entradas devueltas.
+public func descriptorCount(pid: pid_t) -> Int? {
+    let hint = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    guard hint > 0 else { return nil }
+    let stride = MemoryLayout<proc_fdinfo>.stride
+    var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(hint) / stride + 1)
+    let got = fds.withUnsafeMutableBytes { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count)) }
+    guard got > 0 else { return nil }
+    return Int(got) / stride
+}
+
+/// True si el pid ya no es el mismo proceso que se cacheó (exec a otro binario o pid reutilizado).
+public func processIdentityChanged(cachedComm: String, cachedStart: UInt64, comm: String, start: UInt64) -> Bool {
+    cachedComm != comm || cachedStart != start
+}
+
 public func isProcessAlive(_ pid: pid_t) -> Bool {
     kill(pid, 0) == 0 || errno == EPERM
 }
@@ -107,8 +124,9 @@ public func isProcessAlive(_ pid: pid_t) -> Bool {
 private typealias ResponsibleFn = @convention(c) (pid_t) -> pid_t
 
 public final class ProcessSampler: @unchecked Sendable {
-    private struct Prev { var cpuNs: UInt64; var diskRead: UInt64; var diskWrite: UInt64 }
-    private struct Static { var name: String; var path: String?; var arch: String; var user: String }
+    private struct Prev { var cpuNs: UInt64; var diskRead: UInt64; var diskWrite: UInt64; var start: UInt64 }
+    private struct Static { var name: String; var path: String?; var arch: String; var user: String
+                            var comm: String; var start: UInt64 }
 
     private struct AppInfo { var isRegular: Bool; var name: String?; var bundleID: String?; var bundlePath: String? }
 
@@ -200,7 +218,8 @@ public final class ProcessSampler: @unchecked Sendable {
             if ruOK || taskOK {
                 let cpuNs = ruOK ? toNs(ru.ri_user_time + ru.ri_system_time)
                                  : toNs(task.pti_total_user + task.pti_total_system)
-                let prev = previous[pid]
+                // Un pid reutilizado no hereda los contadores del proceso anterior.
+                let prev = previous[pid].flatMap { $0.start == ident.start ? $0 : nil }
                 sample.cpuPercent = processCPUPercent(previousCPUTimeNs: prev?.cpuNs, currentCPUTimeNs: cpuNs,
                                                       interval: elapsed, logicalCores: logicalCores)
                 sample.memoryBytes = ruOK ? ru.ri_phys_footprint : task.pti_resident_size
@@ -211,7 +230,7 @@ public final class ProcessSampler: @unchecked Sendable {
                         ? Double(ru.ri_diskio_byteswritten - prev.diskWrite) / elapsed : 0
                 }
                 newPrev[pid] = Prev(cpuNs: cpuNs, diskRead: ruOK ? ru.ri_diskio_bytesread : 0,
-                                    diskWrite: ruOK ? ru.ri_diskio_byteswritten : 0)
+                                    diskWrite: ruOK ? ru.ri_diskio_byteswritten : 0, start: ident.start)
             } else {
                 sample.accessible = false
             }
@@ -219,9 +238,7 @@ public final class ProcessSampler: @unchecked Sendable {
                 sample.threads = Int(task.pti_threadnum)
                 threads += sample.threads
             }
-            let fdBytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-            if fdBytes > 0 {
-                let count = Int(fdBytes) / MemoryLayout<proc_fdinfo>.stride
+            if let count = descriptorCount(pid: pid) {
                 sample.fileDescriptors = count
                 fds += count
             }
@@ -257,7 +274,7 @@ public final class ProcessSampler: @unchecked Sendable {
         return nil
     }
 
-    struct Identity { var ppid: pid_t; var uid: uid_t; var name: String }
+    struct Identity { var ppid: pid_t; var uid: uid_t; var name: String; var comm: String; var start: UInt64 }
 
     static func identity(_ pid: pid_t) -> Identity? {
         func str<T>(_ tuple: T) -> String {
@@ -267,25 +284,32 @@ public final class ProcessSampler: @unchecked Sendable {
         let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.size)
         if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize) == bsdSize {
             let name = str(bsd.pbi_name)
-            return Identity(ppid: pid_t(bsd.pbi_ppid), uid: bsd.pbi_uid, name: name.isEmpty ? str(bsd.pbi_comm) : name)
+            let comm = str(bsd.pbi_comm)
+            return Identity(ppid: pid_t(bsd.pbi_ppid), uid: bsd.pbi_uid, name: name.isEmpty ? comm : name,
+                            comm: comm, start: bsd.pbi_start_tvsec &* 1_000_000 &+ bsd.pbi_start_tvusec)
         }
         var short = proc_bsdshortinfo()
         let shortSize = Int32(MemoryLayout<proc_bsdshortinfo>.size)
         if proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &short, shortSize) == shortSize {
-            return Identity(ppid: pid_t(short.pbsi_ppid), uid: short.pbsi_uid, name: str(short.pbsi_comm))
+            let comm = str(short.pbsi_comm)
+            return Identity(ppid: pid_t(short.pbsi_ppid), uid: short.pbsi_uid, name: comm, comm: comm, start: 0)
         }
         return nil
     }
 
     private func staticInfo(pid: pid_t, ident: Identity) -> Static {
-        if let s = statics[pid] { return s }
+        if let s = statics[pid],
+           !processIdentityChanged(cachedComm: s.comm, cachedStart: s.start, comm: ident.comm, start: ident.start) {
+            return s
+        }
         var pathBuf = [CChar](repeating: 0, count: 4096)
         let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
         let path = len > 0 ? String(cString: pathBuf) : nil
         var name = path.map { ($0 as NSString).lastPathComponent } ?? ""
         if name.isEmpty { name = ident.name }
         let s = Static(name: name.isEmpty ? "(\(pid))" : name, path: path,
-                       arch: Self.isTranslated(pid) ? "Intel" : "Apple", user: userName(ident.uid))
+                       arch: Self.isTranslated(pid) ? "Intel" : "Apple", user: userName(ident.uid),
+                       comm: ident.comm, start: ident.start)
         statics[pid] = s
         return s
     }

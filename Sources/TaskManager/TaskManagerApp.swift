@@ -132,13 +132,12 @@ struct WindowConfigurator: NSViewRepresentable {
             }
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
-                         NSWindow.didExitFullScreenNotification, NSWindow.didDeminiaturizeNotification,
-                         NSWindow.didUpdateNotification]
+                         NSWindow.didExitFullScreenNotification, NSWindow.didDeminiaturizeNotification]
                 .map { name in
                     NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
                         MainActor.assumeIsolated {
                             Self.hideButtons(w)
-                            self?.ref?.isZoomed = w.isZoomed
+                            if let ref = self?.ref, ref.isZoomed != w.isZoomed { ref.isZoomed = w.isZoomed }
                         }
                     }
                 }
