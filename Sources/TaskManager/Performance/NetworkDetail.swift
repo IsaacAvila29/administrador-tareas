@@ -17,7 +17,7 @@ struct NetworkDetail: View {
                     .frame(maxHeight: .infinity)
                 GraphCaption(leading: "60 segundos   — recibir   ┄ enviar", trailing: "0")
 
-                HStack(alignment: .top, spacing: 24) {
+                HStack(alignment: .top, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
                         StatBlock(label: "Enviar", value: formatBitRate(n.sendBps))
                         StatBlock(label: "Recibir", value: formatBitRate(n.receiveBps))

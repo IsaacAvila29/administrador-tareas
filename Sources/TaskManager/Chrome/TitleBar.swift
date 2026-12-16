@@ -19,7 +19,6 @@ struct TitleBar: View {
         }
         .frame(height: 30)
         .background(Color.white)
-        .background(WindowDragArea())
     }
 }
 
@@ -70,19 +69,3 @@ struct CaptionButton: View {
     }
 }
 
-/// Zona de arrastre: mueve la ventana y maximiza con doble clic, como Windows.
-struct WindowDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-
-    final class DragView: NSView {
-        override var mouseDownCanMoveWindow: Bool { false }
-        override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2 {
-                window?.zoom(nil)
-            } else {
-                window?.performDrag(with: event)
-            }
-        }
-    }
-}

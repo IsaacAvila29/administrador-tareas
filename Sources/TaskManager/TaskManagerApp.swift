@@ -17,10 +17,10 @@ struct TaskManagerApp: App {
                 .environment(killer)
                 .background(WindowConfigurator(ref: window))
                 .onAppear { monitor.start() }
+                .modifier(HideSystemTitlebarModifier())
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentMinSize)
-        .defaultSize(width: 653, height: 600)
+                .defaultSize(width: 653, height: 600)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Ejecutar nueva tarea…") { runNewTask() }
@@ -39,6 +39,8 @@ struct TaskManagerApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Windows 10 clásico es claro: se fuerza el aspecto claro aunque macOS esté en modo oscuro.
+        NSApp.appearance = NSAppearance(named: .aqua)
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -94,6 +96,8 @@ struct WindowConfigurator: NSViewRepresentable {
     final class ConfigView: NSView {
         weak var ref: WindowRef?
         private var observers: [NSObjectProtocol] = []
+        private var configured = false
+        private var titleHost: NSView?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -107,11 +111,29 @@ struct WindowConfigurator: NSViewRepresentable {
                 w.minSize = NSSize(width: 340, height: 400)
                 w.backgroundColor = .white
                 w.level = (ref?.alwaysOnTop ?? false) ? .floating : .normal
+                if let ref, let frameView = w.contentView?.superview, titleHost == nil {
+                    let host = TitleBarHostingView(rootView: AnyView(TitleBar().environment(ref)))
+                    host.frame = NSRect(x: 0, y: frameView.bounds.height - 30, width: frameView.bounds.width, height: 30)
+                    host.autoresizingMask = [.width, .minYMargin]
+                    host.safeAreaRegions = []
+                    frameView.addSubview(host, positioned: .above, relativeTo: nil)
+                    titleHost = host
+                }
+                if !configured {
+                    configured = true
+                    var f = w.frame
+                    f.origin.y += f.height - 600
+                    f.size = NSSize(width: 653, height: 600)
+                    w.setFrame(f, display: true)
+                }
                 Self.hideButtons(w)
+                DispatchQueue.main.async { Self.hideButtons(w) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Self.hideButtons(w) }
             }
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
-                         NSWindow.didExitFullScreenNotification, NSWindow.didDeminiaturizeNotification]
+                         NSWindow.didExitFullScreenNotification, NSWindow.didDeminiaturizeNotification,
+                         NSWindow.didUpdateNotification]
                 .map { name in
                     NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { [weak self] _ in
                         MainActor.assumeIsolated {
@@ -125,6 +147,11 @@ struct WindowConfigurator: NSViewRepresentable {
         @MainActor static func hideButtons(_ w: NSWindow) {
             for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 w.standardWindowButton(b)?.isHidden = true
+            }
+            // En macOS reciente la capa de la barra de título del sistema tapa nuestra barra: se oculta.
+            if let container = w.standardWindowButton(.closeButton)?.superview?.superview,
+               String(describing: type(of: container)).contains("Titlebar"), !container.isHidden {
+                container.isHidden = true
             }
         }
     }
@@ -147,4 +174,32 @@ func runNewTask() {
 func openActivityMonitor() {
     let url = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
     NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in }
+}
+
+/// Quita el título y el fondo de la barra de herramientas del sistema para que se vea nuestra barra estilo Windows.
+struct HideSystemTitlebarModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .toolbar(removing: .title)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content
+        }
+    }
+}
+
+/// Aloja la barra de título estilo Windows encima del marco de la ventana: SwiftUI no dibuja
+/// contenido propio en la franja de la barra del sistema en macOS reciente.
+final class TitleBarHostingView: NSHostingView<AnyView> {
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        // Clic en zona vacía de la barra: arrastrar o, con doble clic, maximizar.
+        if event.clickCount == 2 {
+            window?.zoom(nil)
+        } else {
+            window?.performDrag(with: event)
+        }
+    }
 }

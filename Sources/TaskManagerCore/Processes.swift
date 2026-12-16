@@ -110,7 +110,10 @@ public final class ProcessSampler: @unchecked Sendable {
     private struct Prev { var cpuNs: UInt64; var diskRead: UInt64; var diskWrite: UInt64 }
     private struct Static { var name: String; var path: String?; var arch: String; var user: String }
 
+    private struct AppInfo { var isRegular: Bool; var name: String?; var bundleID: String?; var bundlePath: String? }
+
     private var previous: [pid_t: Prev] = [:]
+    private var appCache: [pid_t: AppInfo] = [:]
     private var statics: [pid_t: Static] = [:]
     private var userNames: [uid_t: String] = [:]
     private var lastTime: UInt64 = 0
@@ -141,13 +144,26 @@ public final class ProcessSampler: @unchecked Sendable {
         let elapsed = lastTime == 0 ? interval : Double(toNs(now - lastTime)) / 1e9
         lastTime = now
 
-        let apps = NSWorkspace.shared.runningApplications
-        var appByPID: [pid_t: NSRunningApplication] = [:]
+        // activationPolicy consulta LaunchServices: se cachea por pid y solo se pregunta por apps nuevas.
+        var appByPID: [pid_t: AppInfo] = [:]
         var appBundles: [(path: String, pid: pid_t)] = []
-        for app in apps where app.activationPolicy == .regular && app.processIdentifier > 0 {
-            appByPID[app.processIdentifier] = app
-            if let p = app.bundleURL?.path { appBundles.append((p + "/", app.processIdentifier)) }
+        var seenApps: Set<pid_t> = []
+        for app in NSWorkspace.shared.runningApplications where app.processIdentifier > 0 {
+            let pid = app.processIdentifier
+            seenApps.insert(pid)
+            let info: AppInfo
+            if let cached = appCache[pid] {
+                info = cached
+            } else {
+                info = AppInfo(isRegular: app.activationPolicy == .regular, name: app.localizedName,
+                               bundleID: app.bundleIdentifier, bundlePath: app.bundleURL?.path)
+                appCache[pid] = info
+            }
+            guard info.isRegular else { continue }
+            appByPID[pid] = info
+            if let p = info.bundlePath { appBundles.append((p + "/", pid)) }
         }
+        appCache = appCache.filter { seenApps.contains($0.key) }
 
         var pids = [pid_t](repeating: 0, count: 4096)
         var n = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride)))
@@ -164,12 +180,11 @@ public final class ProcessSampler: @unchecked Sendable {
         var fds = 0
 
         for pid in pids[0..<n] where pid > 0 {
-            var bsd = proc_bsdinfo()
-            let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.size)
-            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize) == bsdSize else { continue }
+            // PROC_PIDTBSDINFO falla en procesos de root/otros usuarios; la versión corta sí funciona.
+            guard let ident = Self.identity(pid) else { continue }
 
-            let st = staticInfo(pid: pid, bsd: bsd)
-            var sample = ProcessSample(id: pid, parentPID: pid_t(bsd.pbi_ppid), name: st.name, path: st.path,
+            let st = staticInfo(pid: pid, ident: ident)
+            var sample = ProcessSample(id: pid, parentPID: ident.ppid, name: st.name, path: st.path,
                                        user: st.user, architecture: st.arch)
 
             var ru = rusage_info_v4()
@@ -213,10 +228,10 @@ public final class ProcessSampler: @unchecked Sendable {
 
             if let app = appByPID[pid] {
                 sample.isApp = true
-                sample.bundleID = app.bundleIdentifier
-                sample.name = app.localizedName ?? sample.name
+                sample.bundleID = app.bundleID
+                sample.name = app.name ?? sample.name
             } else {
-                sample.appPID = appOwner(pid: pid, path: st.path, ppid: pid_t(bsd.pbi_ppid),
+                sample.appPID = appOwner(pid: pid, path: st.path, ppid: ident.ppid,
                                          apps: appByPID, bundles: appBundles)
             }
             result.append(sample)
@@ -231,7 +246,7 @@ public final class ProcessSampler: @unchecked Sendable {
         return result
     }
 
-    private func appOwner(pid: pid_t, path: String?, ppid: pid_t, apps: [pid_t: NSRunningApplication],
+    private func appOwner(pid: pid_t, path: String?, ppid: pid_t, apps: [pid_t: AppInfo],
                           bundles: [(path: String, pid: pid_t)]) -> pid_t? {
         if let responsible {
             let r = responsible(pid)
@@ -242,24 +257,35 @@ public final class ProcessSampler: @unchecked Sendable {
         return nil
     }
 
-    private func staticInfo(pid: pid_t, bsd: proc_bsdinfo) -> Static {
+    struct Identity { var ppid: pid_t; var uid: uid_t; var name: String }
+
+    static func identity(_ pid: pid_t) -> Identity? {
+        func str<T>(_ tuple: T) -> String {
+            withUnsafeBytes(of: tuple) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+        var bsd = proc_bsdinfo()
+        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize) == bsdSize {
+            let name = str(bsd.pbi_name)
+            return Identity(ppid: pid_t(bsd.pbi_ppid), uid: bsd.pbi_uid, name: name.isEmpty ? str(bsd.pbi_comm) : name)
+        }
+        var short = proc_bsdshortinfo()
+        let shortSize = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &short, shortSize) == shortSize {
+            return Identity(ppid: pid_t(short.pbsi_ppid), uid: short.pbsi_uid, name: str(short.pbsi_comm))
+        }
+        return nil
+    }
+
+    private func staticInfo(pid: pid_t, ident: Identity) -> Static {
         if let s = statics[pid] { return s }
         var pathBuf = [CChar](repeating: 0, count: 4096)
         let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
         let path = len > 0 ? String(cString: pathBuf) : nil
         var name = path.map { ($0 as NSString).lastPathComponent } ?? ""
-        if name.isEmpty {
-            name = withUnsafeBytes(of: bsd.pbi_name) { raw in
-                String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-            }
-        }
-        if name.isEmpty {
-            name = withUnsafeBytes(of: bsd.pbi_comm) { raw in
-                String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-            }
-        }
+        if name.isEmpty { name = ident.name }
         let s = Static(name: name.isEmpty ? "(\(pid))" : name, path: path,
-                       arch: Self.isTranslated(pid) ? "Intel" : "Apple", user: userName(bsd.pbi_uid))
+                       arch: Self.isTranslated(pid) ? "Intel" : "Apple", user: userName(ident.uid))
         statics[pid] = s
         return s
     }

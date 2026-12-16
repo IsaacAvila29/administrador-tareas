@@ -20,13 +20,13 @@ struct CPUDetail: View {
                 }
             if mode == .overall { GraphCaption(leading: "60 segundos", trailing: "0") }
 
-            HStack(alignment: .top, spacing: 24) {
+            HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 24) {
+                    HStack(alignment: .top, spacing: 18) {
                         StatBlock(label: "Uso", value: formatPercent(monitor.cpu.total))
                         StatBlock(label: "Velocidad", value: info.speedText)
                     }
-                    HStack(alignment: .top, spacing: 24) {
+                    HStack(alignment: .top, spacing: 18) {
                         StatBlock(label: "Procesos", value: "\(monitor.processCount)")
                         StatBlock(label: "Hilos", value: "\(monitor.threadCount)")
                         StatBlock(label: "Descriptores", value: "\(monitor.descriptorCount)")
@@ -86,7 +86,7 @@ struct CPUDetail: View {
 
     private func coresText(_ i: CPUStaticInfo) -> String {
         i.efficiencyCores > 0
-            ? "\(i.physicalCores) (\(i.performanceCores) rendimiento + \(i.efficiencyCores) eficiencia)"
+            ? "\(i.physicalCores) (\(i.performanceCores)P + \(i.efficiencyCores)E)"
             : "\(i.physicalCores)"
     }
 }

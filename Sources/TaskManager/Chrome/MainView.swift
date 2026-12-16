@@ -9,7 +9,8 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TitleBar()
+            // La barra de título real se dibuja encima (TitleBarHostingView); aquí solo se reserva su espacio.
+            Color.white.frame(height: 30)
             if compact {
                 Rectangle().fill(Theme.border).frame(height: 1)
                 CompactView()

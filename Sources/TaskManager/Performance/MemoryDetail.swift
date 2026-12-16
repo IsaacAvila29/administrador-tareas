@@ -17,13 +17,13 @@ struct MemoryDetail: View {
                 .padding(.top, 4)
             CompositionBar(memory: m).frame(height: 34)
 
-            HStack(alignment: .top, spacing: 24) {
+            HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 24) {
+                    HStack(alignment: .top, spacing: 18) {
                         StatBlock(label: "En uso (comprimida)", value: "\(formatBytes(m.used)) (\(formatBytes(m.compressed)))")
                         StatBlock(label: "Disponible", value: formatBytes(m.available))
                     }
-                    HStack(alignment: .top, spacing: 24) {
+                    HStack(alignment: .top, spacing: 18) {
                         StatBlock(label: "Presión de memoria", value: m.pressurePercent.map(formatPercent) ?? "—")
                         StatBlock(label: "Swap usado", value: formatBytes(m.swapUsed))
                     }
