@@ -59,3 +59,13 @@ public func formatPercent(_ value: Double) -> String {
     let v = value.isFinite ? value : 0
     return "\(Int(v.rounded()))%"
 }
+
+/// Siguiente valor "bonito" (1, 2, 5 × 10ⁿ) ≥ x, para la escala automática de las gráficas.
+public func niceCeiling(_ x: Double) -> Double {
+    guard x.isFinite, x > 0 else { return 1 }
+    let e = floor(log10(x))
+    let base = pow(10, e)
+    let f = x / base
+    let nice: Double = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10
+    return nice * base
+}
