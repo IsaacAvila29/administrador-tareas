@@ -22,7 +22,7 @@ import Testing
 }
 
 @Test func networkCounterWraps() {
-    #expect(counterDelta(previous: UInt32.max - 9, current: 10) == 20)
+    #expect(counterDelta(previous: UInt32.max - 9, current: 10) == 20)  // utilidad de 32 bits que se conserva
     #expect(counterDelta(previous: 100, current: 150) == 50)
 }
 

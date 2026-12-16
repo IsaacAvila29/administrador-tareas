@@ -47,6 +47,12 @@ public struct VolumeSpace: Sendable, Equatable {
     }
 }
 
+/// Clave de contenedor: el disco entero lógico si es distinto del físico (APFS); si no, la propia partición,
+/// para que dos particiones HFS+/exFAT del mismo disco cuenten las dos.
+public func containerKey(volumeBSD: String, firstWhole: String, physical: String) -> String {
+    firstWhole != physical ? firstWhole : volumeBSD
+}
+
 /// Agrupa por disco físico sin contar dos veces los volúmenes APFS que comparten contenedor.
 public func storageByDisk(_ volumes: [VolumeSpace]) -> [String: (name: String, total: UInt64, used: UInt64)] {
     var containers: [String: [String: VolumeSpace]] = [:]
@@ -176,7 +182,7 @@ public final class DiskSampler: @unchecked Sendable {
             if IOObjectConformsTo(entry, "IOBlockStorageDriver") != 0 {
                 IOObjectRelease(entry)
                 guard let lastMedia else { return nil }
-                return (lastMedia, container ?? lastMedia)
+                return (lastMedia, containerKey(volumeBSD: bsd, firstWhole: container ?? lastMedia, physical: lastMedia))
             }
             var parent: io_registry_entry_t = 0
             let kr = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent)
