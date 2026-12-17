@@ -35,6 +35,7 @@ public struct DualHistory: Sendable, Equatable {
 
 struct Snapshot: Sendable {
     var cpu = CPUSample()
+    var cpuTemperature: Double?
     var memory = MemoryStats()
     var disks: [DiskSample] = []
     var networks: [NetworkSample] = []
@@ -53,6 +54,7 @@ actor SamplerEngine {
     private let disk = DiskSampler()
     private let network = NetworkSampler()
     private let gpu = GPUSampler()
+    private let temperature = TemperatureSampler()
     private let processes = ProcessSampler()
     private var last: UInt64 = 0
 
@@ -66,6 +68,7 @@ actor SamplerEngine {
         last = now
         var s = Snapshot()
         s.cpu = cpu.sample()
+        s.cpuTemperature = temperature.sample()
         s.memory = memory.sample()
         s.disks = disk.sample(interval: interval)
         s.networks = network.sample(interval: interval)
@@ -93,6 +96,7 @@ public final class SystemMonitor {
     public let cpuInfo: CPUStaticInfo
     public let gpuName: String
     public private(set) var cpu = CPUSample()
+    public private(set) var cpuTemperature: Double?
     public private(set) var cpuHistory = RingHistory()
     public private(set) var coreHistories: [RingHistory] = []
     public private(set) var memory = MemoryStats()
@@ -187,6 +191,7 @@ public final class SystemMonitor {
 
     func apply(_ s: Snapshot) {
         cpu = s.cpu
+        cpuTemperature = s.cpuTemperature
         cpuHistory.append(s.cpu.total)
         if coreHistories.count != s.cpu.perCore.count {
             coreHistories = Array(repeating: RingHistory(), count: s.cpu.perCore.count)
