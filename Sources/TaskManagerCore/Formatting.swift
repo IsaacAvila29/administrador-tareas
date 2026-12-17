@@ -69,3 +69,9 @@ public func niceCeiling(_ x: Double) -> Double {
     let nice: Double = f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10
     return nice * base
 }
+
+/// Temperatura en grados enteros: "58 °C"; sin lectura → "—".
+public func formatTemperature(_ celsius: Double?) -> String {
+    guard let c = celsius, c.isFinite else { return "—" }
+    return "\(Int(c.rounded())) °C"
+}

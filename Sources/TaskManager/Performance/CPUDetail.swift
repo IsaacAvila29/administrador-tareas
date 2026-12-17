@@ -25,6 +25,7 @@ struct CPUDetail: View {
                     HStack(alignment: .top, spacing: 18) {
                         StatBlock(label: "Uso", value: formatPercent(monitor.cpu.total))
                         StatBlock(label: "Velocidad", value: info.speedText)
+                        StatBlock(label: "Temperatura", value: formatTemperature(monitor.cpuTemperature))
                     }
                     HStack(alignment: .top, spacing: 18) {
                         StatBlock(label: "Procesos", value: "\(monitor.processCount)")
