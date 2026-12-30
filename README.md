@@ -14,7 +14,18 @@ Una app nativa para Mac que imita el **Administrador de tareas de Windows 10**, 
 - **Historial de aplicaciones:** la pestaña está por fidelidad visual.
 - **Vista compacta**, como el "Menos detalles" de Windows.
 
-## Requisitos
+## Descargar
+
+Baja el `.zip` más reciente desde [**Releases**](https://github.com/IsaacAvila29/administrador-tareas/releases/latest).
+Necesitas una Mac con Apple Silicon (M1 o posterior) y macOS 14 o posterior.
+
+1. Descomprime el archivo y mueve **Administrador de tareas** a la carpeta Aplicaciones.
+2. Ábrela. macOS la va a bloquear la primera vez, porque la app no está notarizada por Apple.
+3. Ve a **Ajustes del Sistema → Privacidad y seguridad**, busca el aviso de la app y elige **Abrir de todos modos**.
+
+Si prefieres no abrir una app sin notarizar, puedes compilarla tú con los pasos de abajo.
+
+## Requisitos para compilar
 
 - macOS 14 o posterior. Está pensada para Apple Silicon (se diseñó para un M1).
 - Swift 6 (Xcode o las Command Line Tools).
@@ -26,7 +37,7 @@ Una app nativa para Mac que imita el **Administrador de tareas de Windows 10**, 
 open "build/Administrador de tareas.app"
 ```
 
-La app se firma de forma ad-hoc, solo para uso local.
+La app se firma de forma ad-hoc, sin certificado de desarrollador de Apple.
 
 ## Tests
 
